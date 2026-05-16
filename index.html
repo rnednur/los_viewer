@@ -1,0 +1,817 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RF LOS Visualizer — Physics Edition</title>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: 'Courier New', monospace; background: #070b14; color: #c8d8f0; height: 100vh; overflow: hidden; }
+    #map { width: 100%; height: 100vh; cursor: crosshair; }
+
+    /* ── Panel ── */
+    #panel {
+      position: absolute; top: 12px; right: 12px; width: 295px;
+      background: rgba(7,11,20,0.93); border: 1px solid #1e3f6e;
+      border-radius: 10px; padding: 14px 16px;
+      backdrop-filter: blur(10px); z-index: 100; user-select: none;
+    }
+    .panel-title {
+      font-size: 11px; letter-spacing: 3px; color: #3af;
+      text-transform: uppercase; margin-bottom: 14px; padding-bottom: 10px;
+      border-bottom: 1px solid #1e3f6e; display: flex; align-items: center; gap: 8px;
+    }
+    .panel-title::before {
+      content: ''; display: inline-block; width: 8px; height: 8px;
+      background: #3af; border-radius: 50%; box-shadow: 0 0 6px #3af;
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0%,100% { opacity:1; box-shadow:0 0 6px #3af; }
+      50%      { opacity:0.5; box-shadow:0 0 2px #3af; }
+    }
+    .section-label {
+      font-size: 9px; letter-spacing: 2px; color: #456;
+      text-transform: uppercase; margin: 10px 0 6px;
+    }
+    .param-row { margin-bottom: 8px; }
+    .param-label {
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 11px; color: #789; margin-bottom: 3px;
+    }
+    .param-label .val { color: #3af; font-weight: bold; font-size: 12px; min-width: 44px; text-align: right; }
+
+    input[type=range] {
+      width: 100%; height: 3px; appearance: none;
+      background: #1e3f6e; border-radius: 2px; outline: none; cursor: pointer;
+    }
+    input[type=range]::-webkit-slider-thumb {
+      appearance: none; width: 12px; height: 12px;
+      background: #3af; border-radius: 50%; box-shadow: 0 0 4px #3af; cursor: pointer;
+    }
+
+    select#c-freq {
+      width: 100%; background: #0d1525; border: 1px solid #1e3f6e;
+      color: #3af; font-family: inherit; font-size: 11px;
+      padding: 4px 6px; border-radius: 4px; cursor: pointer; outline: none;
+    }
+    select#c-freq option { background: #0d1525; }
+
+    .compass-wrap { display: flex; justify-content: center; margin: 6px 0 2px; }
+    #compass-canvas { width: 70px; height: 70px; }
+
+    /* ── Legend ── */
+    #legend {
+      margin-top: 10px; padding-top: 8px; border-top: 1px solid #1e3f6e;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+    }
+    .legend-item { display: flex; align-items: center; gap: 6px; font-size: 9px; color: #789; }
+    .legend-swatch { width: 11px; height: 11px; border-radius: 2px; flex-shrink: 0; }
+
+    /* ── Stats ── */
+    #stats {
+      margin-top: 10px; padding-top: 8px; border-top: 1px solid #1e3f6e;
+      display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 3px; text-align: center;
+    }
+    .stat-box { background: #0d1525; border: 1px solid #1e3f6e; border-radius: 3px; padding: 4px 1px; }
+    .stat-num { display: block; font-size: 14px; font-weight: bold; color: #3af; }
+    .stat-num.s1 { color: #00ff88; }
+    .stat-num.s2 { color: #aaff00; }
+    .stat-num.s3 { color: #ffdd00; }
+    .stat-num.s4 { color: #ff8800; }
+    .stat-lbl  { display: block; font-size: 7px; letter-spacing: 0.5px; text-transform: uppercase; color: #456; }
+
+    /* ── Tooltip ── */
+    #tooltip {
+      position: absolute; background: rgba(7,11,20,0.95);
+      border: 1px solid #1e3f6e; border-radius: 6px; padding: 8px 10px;
+      font-size: 10px; color: #c8d8f0; pointer-events: none; z-index: 200;
+      display: none; min-width: 180px;
+    }
+    #tooltip .tt-title { color: #3af; font-size: 11px; margin-bottom: 5px; font-weight: bold; }
+    #tooltip .tt-row   { display: flex; justify-content: space-between; color: #789; margin-bottom: 2px; }
+    #tooltip .tt-row span { color: #c8d8f0; }
+    #tooltip .tt-sep   { border-top: 1px solid #1e3f6e; margin: 5px 0; }
+
+    #hint {
+      position: absolute; bottom: 28px; left: 50%; transform: translateX(-50%);
+      background: rgba(7,11,20,0.85); border: 1px solid #1e3f6e; border-radius: 20px;
+      padding: 5px 14px; font-size: 9px; color: #456; letter-spacing: 1px;
+      pointer-events: none; z-index: 100;
+    }
+    .maplibregl-ctrl-attrib { font-size: 9px !important; }
+  </style>
+</head>
+<body>
+
+<div id="map"></div>
+
+<div id="panel">
+  <div class="panel-title">RF LOS Visualizer</div>
+
+  <div class="section-label">Frequency</div>
+  <select id="c-freq">
+    <option value="0.7">700 MHz — LTE B28 (λ = 43 cm)</option>
+    <option value="1.8">1800 MHz — LTE B3 (λ = 17 cm)</option>
+    <option value="3.5" selected>3500 MHz — 5G NR n78 (λ = 8.6 cm)</option>
+    <option value="28">28 GHz — 5G mmWave (λ = 1.1 cm)</option>
+  </select>
+
+  <div class="section-label">Antenna</div>
+  <div class="param-row">
+    <div class="param-label">Height (m AGL) <span class="val" id="v-height">50</span></div>
+    <input type="range" id="c-height" min="5" max="300" value="50" step="5">
+  </div>
+  <div class="param-row">
+    <div class="param-label">TX Power (dBm) <span class="val" id="v-tx">43</span></div>
+    <input type="range" id="c-tx" min="20" max="53" value="43" step="1">
+  </div>
+
+  <div class="section-label">Beam — Horizontal</div>
+  <div class="compass-wrap"><canvas id="compass-canvas" width="70" height="70"></canvas></div>
+  <div class="param-row">
+    <div class="param-label">Azimuth (°) <span class="val" id="v-azimuth">180</span></div>
+    <input type="range" id="c-azimuth" min="0" max="359" value="180" step="1">
+  </div>
+  <div class="param-row">
+    <div class="param-label">Horiz. BW (°) <span class="val" id="v-hbw">65</span></div>
+    <input type="range" id="c-hbw" min="10" max="120" value="65" step="5">
+  </div>
+
+  <div class="section-label">Beam — Vertical</div>
+  <div class="param-row">
+    <div class="param-label">Downtilt (°) <span class="val" id="v-tilt">5</span></div>
+    <input type="range" id="c-tilt" min="0" max="20" value="5" step="0.5">
+  </div>
+  <div class="param-row">
+    <div class="param-label">Vert. BW (°) <span class="val" id="v-vbw">8</span></div>
+    <input type="range" id="c-vbw" min="2" max="45" value="8" step="1">
+  </div>
+
+  <div class="section-label">Range</div>
+  <div class="param-row">
+    <div class="param-label">Max Range (m) <span class="val" id="v-range">800</span></div>
+    <input type="range" id="c-range" min="100" max="2000" value="800" step="50">
+  </div>
+
+  <div id="legend">
+    <div class="legend-item"><div class="legend-swatch" style="background:#00ff88;box-shadow:0 0 3px #00ff88aa"></div>&gt; −55 dBm</div>
+    <div class="legend-item"><div class="legend-swatch" style="background:#88ff00"></div>−55 to −65</div>
+    <div class="legend-item"><div class="legend-swatch" style="background:#ffee00"></div>−65 to −75</div>
+    <div class="legend-item"><div class="legend-swatch" style="background:#ff8800"></div>−75 to −85</div>
+    <div class="legend-item"><div class="legend-swatch" style="background:#ff3300"></div>&lt; −85 dBm</div>
+    <div class="legend-item"><div class="legend-swatch" style="background:#6600aa"></div>Shadowed</div>
+    <div class="legend-item"><div class="legend-swatch" style="background:#1e3a5f"></div>Out of beam</div>
+    <div class="legend-item"><div class="legend-swatch" style="background:rgba(0,136,255,0.2);border:1px solid #0088ff66"></div>Beam sector</div>
+  </div>
+
+  <div id="stats">
+    <div class="stat-box"><span class="stat-num" id="s-total">0</span><span class="stat-lbl">Total</span></div>
+    <div class="stat-box"><span class="stat-num s1" id="s-strong">0</span><span class="stat-lbl">&gt;−65</span></div>
+    <div class="stat-box"><span class="stat-num s3" id="s-fair">0</span><span class="stat-lbl">−65..85</span></div>
+    <div class="stat-box"><span class="stat-num s4" id="s-shadow">0</span><span class="stat-lbl">Shadow</span></div>
+  </div>
+</div>
+
+<div id="tooltip">
+  <div class="tt-title" id="tt-title">—</div>
+  <div class="tt-row">Height      <span id="tt-h"></span></div>
+  <div class="tt-row">Distance    <span id="tt-d"></span></div>
+  <div class="tt-row">Bearing     <span id="tt-b"></span></div>
+  <div class="tt-row">Elev. angle <span id="tt-e"></span></div>
+  <div class="tt-sep"></div>
+  <div class="tt-row">Coverage    <span id="tt-cov"></span></div>
+  <div class="tt-row">Illum. %    <span id="tt-illum"></span></div>
+  <div class="tt-row">RSSI        <span id="tt-rssi"></span></div>
+  <div class="tt-row">Fresnel loss<span id="tt-fres"></span></div>
+</div>
+
+<div id="hint">Click map to reposition antenna · Drag marker</div>
+
+<script>
+// ═══════════════════════════════════════════════════════════════════════
+//  COORDINATE UTILITIES
+//  All local coords: East (+x) / North (+y) in metres relative to CENTER
+// ═══════════════════════════════════════════════════════════════════════
+
+const CENTER = { lon: -122.3988, lat: 37.7951 }; // SF Financial District
+
+function toLocal(lon, lat) {
+  const cosLat = Math.cos(CENTER.lat * Math.PI / 180);
+  return [
+    (lon - CENTER.lon) * 111320 * cosLat,
+    (lat - CENTER.lat) * 111320
+  ];
+}
+
+function fromLocal(e, n) {
+  const cosLat = Math.cos(CENTER.lat * Math.PI / 180);
+  return [
+    CENTER.lon + e / (111320 * cosLat),
+    CENTER.lat + n / 111320
+  ];
+}
+
+function distanceM(lon1, lat1, lon2, lat2) {
+  const [e1, n1] = toLocal(lon1, lat1);
+  const [e2, n2] = toLocal(lon2, lat2);
+  return Math.sqrt((e2-e1)**2 + (n2-n1)**2);
+}
+
+// Compass bearing (0=N, 90=E) from point 1 → point 2
+function bearingDeg(lon1, lat1, lon2, lat2) {
+  const [e1, n1] = toLocal(lon1, lat1);
+  const [e2, n2] = toLocal(lon2, lat2);
+  return (Math.atan2(e2-e1, n2-n1) * 180/Math.PI + 360) % 360;
+}
+
+// Signed angular difference, wrapped to (−180, +180]
+function angleDiff(a, b) {
+  let d = ((a - b) % 360 + 360) % 360;
+  return d > 180 ? d - 360 : d;
+}
+
+// Centroid of closed polygon ring
+function centroid(ring) {
+  const n = ring.length - 1;
+  let se = 0, sn = 0;
+  for (let i = 0; i < n; i++) { se += ring[i][0]; sn += ring[i][1]; }
+  return [se/n, sn/n];
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════
+//  BUILDING GENERATION — SF Financial District grid
+// ═══════════════════════════════════════════════════════════════════════
+
+function generateBuildings() {
+  const features = [];
+  let id = 0;
+  const BW = 88, BD = 58, SW = 22, SH = 22;  // block/street dimensions (m)
+  const CW = BW + SW, CH = BD + SH;
+  const rng = mulberry32(0xdeadbeef);
+
+  for (let row = -6; row < 6; row++) {
+    for (let col = -5; col < 5; col++) {
+      const bx = col * CW + SW/2;
+      const by = row * CH + SH/2;
+      const dist = Math.sqrt(bx*bx + by*by);
+      const cf   = Math.max(0, 1 - dist/380);   // centre factor
+
+      const nB = rng() < 0.55 ? 1 : rng() < 0.65 ? 2 : 3;
+
+      if (nB === 1) {
+        const mg = 4 + rng()*8;
+        addBuilding(features, bx+mg, by+mg, BW-mg*2, BD-mg*2, genH(cf, rng), id++);
+
+      } else if (nB === 2) {
+        if (rng() < 0.5) {                         // E-W split
+          const s = 0.35 + rng()*0.3;
+          const w1 = (BW-8)*s, w2 = BW-8-w1;
+          addBuilding(features, bx+4,       by+4, w1,        BD-8, genH(cf*0.85, rng), id++);
+          addBuilding(features, bx+4+w1+6,  by+4, w2,        BD-8, genH(cf,      rng), id++);
+        } else {                                    // N-S split
+          const s = 0.35 + rng()*0.3;
+          const d1 = (BD-8)*s, d2 = BD-8-d1;
+          addBuilding(features, bx+4, by+4,       BW-8, d1,        genH(cf,      rng), id++);
+          addBuilding(features, bx+4, by+4+d1+6,  BW-8, d2,        genH(cf*0.9,  rng), id++);
+        }
+      } else {                                      // 3 buildings
+        addBuilding(features, bx+4,       by+4,       BW*0.55, BD-8,    genH(cf,     rng), id++);
+        addBuilding(features, bx+BW*0.6,  by+4,       BW*0.35, BD*0.55, genH(cf*0.8, rng), id++);
+        addBuilding(features, bx+BW*0.6,  by+BD*0.6,  BW*0.35, BD*0.35, genH(cf*0.7, rng), id++);
+      }
+    }
+  }
+  return { type:'FeatureCollection', features };
+}
+
+function genH(cf, rng) {
+  const r = rng();
+  const base = r < 0.38 ? 7  + rng()*18
+             : r < 0.65 ? 22 + rng()*48
+             : r < 0.85 ? 60 + rng()*80
+             :             110 + rng()*200;
+  const boost = r > 0.85 ? cf*rng()*120 : cf*rng()*30;
+  return Math.max(6, Math.round(base + boost));
+}
+
+function addBuilding(features, ex, ny, w, d, height, id) {
+  if (w < 6 || d < 6) return;
+  const [lon0,lat0] = fromLocal(ex,   ny);
+  const [lon1,lat1] = fromLocal(ex+w, ny);
+  const [lon2,lat2] = fromLocal(ex+w, ny+d);
+  const [lon3,lat3] = fromLocal(ex,   ny+d);
+  features.push({
+    type: 'Feature', id,
+    geometry: { type:'Polygon', coordinates:[[[lon0,lat0],[lon1,lat1],[lon2,lat2],[lon3,lat3],[lon0,lat0]]] },
+    properties: {
+      id, height, minHeight: 0,
+      bldEast:  w,   // E-direction extent (metres) — needed for correct cross-section
+      bldNorth: d,   // N-direction extent (metres)
+      coverage: 'out-of-beam', rssi: -999, illumPct: 0, fresnelLoss: 0
+    }
+  });
+}
+
+function mulberry32(seed) {
+  return () => {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed>>>15, 1|seed);
+    t = t + Math.imul(t ^ t>>>7, 61|t) ^ t;
+    return ((t ^ t>>>14)>>>0) / 4294967296;
+  };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════
+//  ANTENNA STATE
+// ═══════════════════════════════════════════════════════════════════════
+
+const antenna = {
+  lon: CENTER.lon, lat: CENTER.lat,
+  height:   50,    // m AGL
+  azimuth:  180,   // ° compass
+  tilt:     5,     // ° downtilt (+ = pointing down)
+  hbw:      65,    // ° horizontal 3 dB beamwidth
+  vbw:      8,     // ° vertical 3 dB beamwidth
+  maxRange: 800,   // m
+  freq_GHz: 3.5,   // carrier frequency
+  txPower_dBm: 43, // transmit power
+  gain_dBi: 17,    // antenna gain at boresight
+};
+
+const CLUTTER_LOSS_DB = 15;  // urban LoS clutter / miscellaneous loss (dB)
+
+
+// ═══════════════════════════════════════════════════════════════════════
+//  RF COVERAGE COMPUTATION  — all physics fixes applied
+// ═══════════════════════════════════════════════════════════════════════
+//
+//  Fix 1 — LOS shadow height is extrapolated to building TOP, not mid.
+//           The shadow line cast by blocker (oh at od) onto the target
+//           plane at distance dist:  sh = aH + (oh - aH)·(dist / od)
+//           If sh >= building top h → fully shadowed.
+//           If 0 < sh < h          → partial (lower sh metres in shadow).
+//           If sh <= 0             → no shadow (blocker too short).
+//
+//  Fix 2 — Blocker angular alignment uses perpendicular-offset geometry,
+//           not naive bearing-angle difference.  The lateral offset of
+//           the blocker centroid from the ray is:
+//             perpOff = od · sin(Δbearing)
+//           The blocker's cross-section perpendicular to the ray is:
+//             cross = bldEast·|cos β| + bldNorth·|sin β|   (β = ray bearing)
+//           Block is in the way if perpOff < cross/2.
+//
+//  Fix 3 — No magic ± 1° fudge.  The 1.5 m tolerance below is a small
+//           geometric tolerance that accounts for centroid-vs-edge error
+//           in the building footprint (not an angular constant).
+//
+//  Fix 4 — Vertical gate is a height-range OVERLAP test, not midpoint
+//           elevation ± tolerance.  Beam illuminates heights in the range
+//             [beamBotH, beamTopH] = aH + dist·tan(beamCentre ± VBW/2)
+//           at the target's distance.  Building [0, h] is in the beam
+//           only if this interval overlaps [0, h].
+//
+//  Fresnel — For each blocker that is in the geometric path, compute r₁
+//            (first Fresnel zone radius at blocker location).  If the
+//            clearance between the LOS line (antenna → building top) and
+//            the blocker top is less than 0.6·r₁ the zone is obstructed.
+//            Diffraction loss uses the Fresnel–Kirchhoff approximation.
+//
+//  Gain    — ITU-R M.2101 sectoral pattern:
+//              G(θ) = −min(3·(2θ/θ₃dB)², Aₘ)  dB  (Aₘ = 30 dB)
+//            applied independently for horizontal and vertical axes.
+//
+//  RSSI    — RSSI = TxPower + AntennaGain − FSPL − ClutterLoss
+//                 + H_gain + V_gain − ShadowLoss − FresnelLoss
+//
+// ═══════════════════════════════════════════════════════════════════════
+
+function computeCoverage(geojson) {
+  const { lon: aLon, lat: aLat, height: aH,
+          azimuth, tilt, hbw, vbw, maxRange,
+          freq_GHz, txPower_dBm, gain_dBi } = antenna;
+
+  const lambda = 0.3 / freq_GHz;          // wavelength (m)
+  const beamCentreElev = -tilt;           // ° from horizontal, negative = looking down
+
+  // ── Pre-compute per-building geometry ──────────────────────────────
+  const bld = geojson.features.map(f => {
+    const [cLon, cLat] = centroid(f.geometry.coordinates[0]);
+    const dist = distanceM(aLon, aLat, cLon, cLat);
+    const bear = bearingDeg(aLon, aLat, cLon, cLat);
+    return { f, dist, bear };
+  });
+
+  // Sort by distance — required for the forward LOS pass (j < i → closer)
+  bld.sort((a, b) => a.dist - b.dist);
+
+  let nStrong = 0, nFair = 0, nShadow = 0;
+
+  for (let i = 0; i < bld.length; i++) {
+    const { f, dist, bear } = bld[i];
+    const h  = f.properties.height;
+    const bE = f.properties.bldEast;    // E extent
+    const bN = f.properties.bldNorth;   // N extent
+
+    // Helper: mark out-of-beam and move on
+    const outOfBeam = () => {
+      f.properties.coverage = 'out-of-beam';
+      f.properties.rssi     = -999;
+      f.properties.illumPct = 0;
+      f.properties.fresnelLoss = 0;
+    };
+
+    // ── Gate 1: range ──────────────────────────────────────────────
+    if (dist > maxRange || dist < 1) { outOfBeam(); continue; }
+
+    // ── Gate 2: horizontal beam (azimuth ± HBW/2) ─────────────────
+    const azDiff = angleDiff(bear, azimuth);
+    const azAbs  = Math.abs(azDiff);
+    if (azAbs > hbw / 2) { outOfBeam(); continue; }
+
+    // ── Gate 3: vertical beam — height-range OVERLAP (Fix 4) ──────
+    //  Beam illuminates heights [beamBotH, beamTopH] at this distance.
+    //  Note: tilt > 0 means looking down, so centreElev is negative.
+    const beamTopH = aH + dist * Math.tan((beamCentreElev + vbw/2) * Math.PI/180);
+    const beamBotH = aH + dist * Math.tan((beamCentreElev - vbw/2) * Math.PI/180);
+    //  Beam must overlap building's height interval [0, h]
+    if (beamTopH < 0 || beamBotH > h) { outOfBeam(); continue; }
+
+    // ── Gate 4: LOS shadow + Fresnel ──────────────────────────────
+    //  maxShadowH: the highest shadow line reaching the target plane,
+    //  cast by any angularly-aligned blocker.
+    let maxShadowH       = -Infinity;
+    let worstFresnelLoss = 0;          // dB
+
+    for (let j = 0; j < i; j++) {
+      const o  = bld[j];
+      if (o.dist >= dist) continue;    // must be strictly closer
+
+      const oh = o.f.properties.height;
+
+      // Fix 2: lateral offset of blocker centroid from ray to target
+      const angRad    = angleDiff(o.bear, bear) * Math.PI / 180;
+      const perpOff   = Math.abs(o.dist * Math.sin(angRad));
+
+      // Cross-section of blocker perpendicular to the ray direction β
+      const bearRad   = bear * Math.PI / 180;
+      const crossSect = o.f.properties.bldEast  * Math.abs(Math.cos(bearRad))
+                      + o.f.properties.bldNorth * Math.abs(Math.sin(bearRad));
+
+      // Fix 3: tolerance is 1.5 m (geometric, not angular)
+      if (perpOff > crossSect / 2 + 1.5) continue;
+
+      // Fix 1: shadow height at TARGET distance (extrapolated through blocker top)
+      const sh = aH + (oh - aH) * (dist / o.dist);
+      if (sh > maxShadowH) maxShadowH = sh;
+
+      // Fresnel zone radius at blocker (LOS line = antenna → building TOP)
+      const d1 = o.dist, d2 = dist - d1;
+      if (d2 > 5) {
+        const r1 = Math.sqrt(lambda * d1 * d2 / (d1 + d2));
+        // Clearance = height of LOS-to-top above the blocker's roof
+        const losAtBlocker = aH + (h - aH) * (d1 / dist);
+        const clearance    = losAtBlocker - oh;   // >0 = gap, <0 = geometrically buried
+
+        if (clearance < r1) {
+          let L;
+          if (clearance >= 0) {
+            // Inside Fresnel zone but geometrically clear: partial loss 0…6 dB
+            L = 6 * (1 - clearance / r1);
+          } else {
+            // Geometric blockage (this is the diffraction scenario)
+            // Fresnel–Kirchhoff parameter v = |clearance| / r1 (positive obstruction)
+            const v = Math.abs(clearance) / r1;
+            // Approximate: L ≈ 6 + 9v + 1.27v² (dB, valid for v ≈ 0…5)
+            L = 6 + 9 * v + 1.27 * v * v;
+          }
+          if (L > worstFresnelLoss) worstFresnelLoss = Math.max(0, L);
+        }
+      }
+    } // end blocker loop
+
+    // ── Illumination fraction from shadow geometry ─────────────────
+    //  illuminatedFrac = fraction of building height above the shadow line
+    const illuminatedFrac =
+        maxShadowH < 0  ? 1.0
+      : maxShadowH >= h ? 0.0
+      : (h - maxShadowH) / h;
+
+    let coverage, shadowLoss;
+    if (illuminatedFrac <= 0.05) {
+      coverage   = 'shadowed';
+      shadowLoss = 30 + worstFresnelLoss;         // full blockage + diffraction
+    } else if (illuminatedFrac < 0.90) {
+      coverage   = 'partial';
+      shadowLoss = worstFresnelLoss + (1 - illuminatedFrac) * 18;
+    } else {
+      coverage   = 'covered';
+      shadowLoss = worstFresnelLoss;              // only Fresnel margin loss
+    }
+
+    // ── Horizontal gain — ITU-R M.2101 sectoral pattern ───────────
+    //  G(θ_h) = −min(3·(2·|azDiff|/HBW)², 30)   dB from peak
+    const hGain_dB = -Math.min(3 * (2 * azAbs / hbw)**2, 30);
+
+    // ── Vertical gain ──────────────────────────────────────────────
+    //  Use the centre of the illuminated portion for elevation angle.
+    const illumBotH = maxShadowH < 0 ? 0 : Math.min(maxShadowH, h);
+    const illumTopH = Math.min(h, beamTopH);
+    const illumCentH = Math.max(0, (illumBotH + illumTopH) / 2);
+    const elevToIllumCentre = Math.atan2(illumCentH - aH, dist) * 180 / Math.PI;
+    const vDiff    = Math.abs(angleDiff(elevToIllumCentre, beamCentreElev));
+    const vGain_dB = -Math.min(3 * (2 * vDiff / vbw)**2, 30);
+
+    // ── FSPL (dB) — standard formula ──────────────────────────────
+    //  FSPL = 20 log₁₀(d·m) + 20 log₁₀(f·Hz) − 147.55
+    const fspl_dB = 20*Math.log10(dist) + 20*Math.log10(freq_GHz * 1e9) - 147.55;
+
+    // ── RSSI (dBm) ────────────────────────────────────────────────
+    const rssi = txPower_dBm + gain_dBi
+               - fspl_dB
+               - CLUTTER_LOSS_DB
+               - shadowLoss
+               + hGain_dB
+               + vGain_dB;
+
+    f.properties.coverage    = coverage;
+    f.properties.rssi        = Math.round(rssi * 10) / 10;
+    f.properties.illumPct    = Math.round(illuminatedFrac * 100);
+    f.properties.fresnelLoss = Math.round(worstFresnelLoss * 10) / 10;
+
+    if (coverage !== 'shadowed') {
+      if (rssi >= -65) nStrong++; else nFair++;
+    } else {
+      nShadow++;
+    }
+  }
+
+  // ── Update stats ─────────────────────────────────────────────────
+  document.getElementById('s-total').textContent  = geojson.features.length;
+  document.getElementById('s-strong').textContent = nStrong;
+  document.getElementById('s-fair').textContent   = nFair;
+  document.getElementById('s-shadow').textContent = nShadow;
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════
+//  BEAM GEOMETRY FOR MAP OVERLAYS
+// ═══════════════════════════════════════════════════════════════════════
+
+function buildBeamSector() {
+  const { lon, lat, azimuth, hbw, maxRange } = antenna;
+  const [ax, ay] = toLocal(lon, lat);
+  const ring = [[lon, lat]];
+  for (let i = 0; i <= 48; i++) {
+    const ang = (azimuth - hbw/2 + hbw * i/48) * Math.PI/180;
+    ring.push(fromLocal(ax + maxRange * Math.sin(ang), ay + maxRange * Math.cos(ang)));
+  }
+  ring.push([lon, lat]);
+  return { type:'FeatureCollection', features:[{ type:'Feature',
+    geometry:{ type:'Polygon', coordinates:[ring] }, properties:{} }] };
+}
+
+function buildBeamLine() {
+  const { lon, lat, azimuth, maxRange } = antenna;
+  const [ax, ay] = toLocal(lon, lat);
+  const ang = azimuth * Math.PI/180;
+  const end = fromLocal(ax + maxRange*Math.sin(ang), ay + maxRange*Math.cos(ang));
+  return { type:'FeatureCollection', features:[{ type:'Feature',
+    geometry:{ type:'LineString', coordinates:[[lon,lat], end] }, properties:{} }] };
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════
+//  MAP SETUP
+// ═══════════════════════════════════════════════════════════════════════
+
+const buildings = generateBuildings();
+
+const map = new maplibregl.Map({
+  container: 'map',
+  style: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+  center: [CENTER.lon, CENTER.lat],
+  zoom: 15.2, pitch: 52, bearing: -18, antialias: true
+});
+
+map.addControl(new maplibregl.NavigationControl(), 'bottom-right');
+
+map.on('load', () => {
+
+  // ── Building fill-extrusion ──────────────────────────────────────
+  map.addSource('buildings', { type:'geojson', data: buildings });
+
+  map.addLayer({
+    id: 'bld-fill', type: 'fill-extrusion', source: 'buildings',
+    paint: {
+      'fill-extrusion-height':   ['get', 'height'],
+      'fill-extrusion-base':     ['get', 'minHeight'],
+      'fill-extrusion-color': [
+        // Out-of-beam: medium dark blue — clearly visible but clearly "off"
+        // Shadowed:    deep purple      — distinct from both signal and no-signal
+        // Covered/partial: RSSI bands via step (green → yellow → orange → red)
+        'case',
+        ['==', ['get','coverage'], 'out-of-beam'], '#1e3a5f',
+        ['==', ['get','coverage'], 'shadowed'],    '#6600aa',
+        ['step', ['get','rssi'],
+          '#ff3300',       // rssi < −85  (very weak)
+          -85, '#ff8800',  // −85 ≤ rssi < −75
+          -75, '#ffee00',  // −75 ≤ rssi < −65
+          -65, '#88ff00',  // −65 ≤ rssi < −55
+          -55, '#00ff88'   //  rssi ≥ −55  (strong)
+        ]
+      ],
+      'fill-extrusion-opacity': [
+        'case',
+        ['==', ['get','coverage'], 'out-of-beam'], 0.65,
+        ['==', ['get','coverage'], 'shadowed'],    0.85,
+        0.92
+      ],
+      'fill-extrusion-vertical-gradient': true,
+      'fill-extrusion-ambient-occlusion-intensity': 0.3,
+      'fill-extrusion-ambient-occlusion-radius': 3
+    }
+  });
+
+  // ── Beam sector ──────────────────────────────────────────────────
+  map.addSource('beam-sector', { type:'geojson', data: buildBeamSector() });
+  map.addLayer({ id:'beam-sector-fill', type:'fill', source:'beam-sector',
+    paint:{ 'fill-color':'#0088ff', 'fill-opacity':0.07 } });
+  map.addLayer({ id:'beam-sector-border', type:'line', source:'beam-sector',
+    paint:{ 'line-color':'#0088ff', 'line-width':1, 'line-opacity':0.35,
+            'line-dasharray':[4,4] } });
+
+  // ── Main beam line ───────────────────────────────────────────────
+  map.addSource('beam-line', { type:'geojson', data: buildBeamLine() });
+  map.addLayer({ id:'beam-line-layer', type:'line', source:'beam-line',
+    paint:{ 'line-color':'#00ccff', 'line-width':1.5, 'line-opacity':0.6,
+            'line-dasharray':[6,4] } });
+
+  // ── Antenna marker ───────────────────────────────────────────────
+  const el = document.createElement('div');
+  el.innerHTML = `
+    <svg width="28" height="40" viewBox="0 0 28 40" fill="none">
+      <circle cx="14" cy="14" r="10" fill="#0a0e1a" stroke="#3af" stroke-width="2"/>
+      <circle cx="14" cy="14" r="4"  fill="#3af"/>
+      <circle cx="14" cy="14" r="10" fill="none" stroke="#3af" stroke-width="1" opacity="0.4">
+        <animate attributeName="r"       from="10" to="22" dur="2s" repeatCount="indefinite"/>
+        <animate attributeName="opacity" from="0.4" to="0"  dur="2s" repeatCount="indefinite"/>
+      </circle>
+      <line x1="14" y1="24" x2="14" y2="40" stroke="#3af" stroke-width="1.5" opacity="0.5"/>
+    </svg>`;
+  el.style.cursor = 'pointer';
+
+  const marker = new maplibregl.Marker({ element: el, draggable: true })
+    .setLngLat([antenna.lon, antenna.lat]).addTo(map);
+
+  marker.on('dragend', () => {
+    const { lng, lat } = marker.getLngLat();
+    antenna.lon = lng; antenna.lat = lat;
+    refresh();
+  });
+
+  map.on('click', e => {
+    if (e.originalEvent.target.closest('#panel')) return;
+    antenna.lon = e.lngLat.lng; antenna.lat = e.lngLat.lat;
+    marker.setLngLat([antenna.lon, antenna.lat]);
+    refresh();
+  });
+
+  // ── Hover tooltip ────────────────────────────────────────────────
+  const tt = document.getElementById('tooltip');
+
+  map.on('mousemove', 'bld-fill', e => {
+    if (!e.features.length) return;
+    const p    = e.features[0].properties;
+    const cLon = e.lngLat.lng, cLat = e.lngLat.lat;
+    const dist = distanceM(antenna.lon, antenna.lat, cLon, cLat);
+    const bear = bearingDeg(antenna.lon, antenna.lat, cLon, cLat);
+    const elev = Math.atan2(p.height/2 - antenna.height, dist) * 180/Math.PI;
+
+    const covLabel = { covered:'✓ Covered', partial:'~ Partial', shadowed:'✗ Shadowed', 'out-of-beam':'— Out of beam' };
+
+    document.getElementById('tt-title').textContent = `Building #${p.id}  (${p.height} m)`;
+    document.getElementById('tt-h').textContent     = `${p.height} m`;
+    document.getElementById('tt-d').textContent     = `${dist.toFixed(0)} m`;
+    document.getElementById('tt-b').textContent     = `${bear.toFixed(1)}°`;
+    document.getElementById('tt-e').textContent     = `${elev.toFixed(1)}°`;
+    document.getElementById('tt-cov').textContent   = covLabel[p.coverage] || p.coverage;
+    document.getElementById('tt-illum').textContent = `${p.illumPct ?? '—'}%`;
+    document.getElementById('tt-rssi').textContent  = p.rssi > -900 ? `${p.rssi} dBm` : '—';
+    document.getElementById('tt-fres').textContent  = p.fresnelLoss > 0 ? `${p.fresnelLoss} dB` : '0 dB';
+
+    tt.style.display = 'block';
+    tt.style.left = (e.originalEvent.clientX + 14) + 'px';
+    tt.style.top  = (e.originalEvent.clientY - 10) + 'px';
+    map.getCanvas().style.cursor = 'pointer';
+  });
+
+  map.on('mouseleave', 'bld-fill', () => {
+    tt.style.display = 'none';
+    map.getCanvas().style.cursor = 'crosshair';
+  });
+
+  refresh();
+});
+
+
+// ═══════════════════════════════════════════════════════════════════════
+//  REFRESH
+// ═══════════════════════════════════════════════════════════════════════
+
+function refresh() {
+  computeCoverage(buildings);
+  map.getSource('buildings').setData(buildings);
+  map.getSource('beam-sector').setData(buildBeamSector());
+  map.getSource('beam-line').setData(buildBeamLine());
+  drawCompass();
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════
+//  COMPASS CANVAS
+// ═══════════════════════════════════════════════════════════════════════
+
+function drawCompass() {
+  const canvas = document.getElementById('compass-canvas');
+  const ctx = canvas.getContext('2d');
+  const cx = 35, cy = 35, r = 30;
+  const az = antenna.azimuth, hw = antenna.hbw;
+
+  ctx.clearRect(0,0,70,70);
+
+  // Ring
+  ctx.beginPath(); ctx.arc(cx,cy,r,0,Math.PI*2);
+  ctx.strokeStyle='#1e3f6e'; ctx.lineWidth=1.5; ctx.stroke();
+
+  // Beam arc
+  const s = (az - hw/2 - 90) * Math.PI/180;
+  const e = (az + hw/2 - 90) * Math.PI/180;
+  ctx.beginPath(); ctx.moveTo(cx,cy); ctx.arc(cx,cy,r-2,s,e); ctx.closePath();
+  ctx.fillStyle='rgba(0,136,255,0.18)'; ctx.fill();
+  ctx.strokeStyle='#0088ff'; ctx.lineWidth=1; ctx.stroke();
+
+  // Azimuth arrow
+  const aRad = (az-90)*Math.PI/180;
+  ctx.beginPath(); ctx.moveTo(cx,cy);
+  ctx.lineTo(cx+(r-2)*Math.cos(aRad), cy+(r-2)*Math.sin(aRad));
+  ctx.strokeStyle='#00ccff'; ctx.lineWidth=2; ctx.stroke();
+
+  // Cardinals
+  ['N','E','S','W'].forEach((lbl,i) => {
+    const ang = (i*90-90)*Math.PI/180;
+    ctx.beginPath();
+    ctx.moveTo(cx+(r-4)*Math.cos(ang), cy+(r-4)*Math.sin(ang));
+    ctx.lineTo(cx+ r   *Math.cos(ang), cy+ r   *Math.sin(ang));
+    ctx.strokeStyle='#456'; ctx.lineWidth=1; ctx.stroke();
+    ctx.fillStyle = lbl==='N' ? '#ff4466' : '#456';
+    ctx.font='8px monospace'; ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(lbl, cx+(r-9)*Math.cos(ang), cy+(r-9)*Math.sin(ang));
+  });
+
+  ctx.beginPath(); ctx.arc(cx,cy,2,0,Math.PI*2);
+  ctx.fillStyle='#3af'; ctx.fill();
+}
+
+
+// ═══════════════════════════════════════════════════════════════════════
+//  CONTROLS
+// ═══════════════════════════════════════════════════════════════════════
+
+let rafPending = false;
+function scheduleRefresh() {
+  if (!rafPending) { rafPending = true; requestAnimationFrame(() => { rafPending=false; refresh(); }); }
+}
+
+function bindSlider(id, valId, prop, dec=0) {
+  const el = document.getElementById(id);
+  const lb = document.getElementById(valId);
+  el.addEventListener('input', () => {
+    const v = parseFloat(el.value);
+    antenna[prop] = v;
+    lb.textContent = dec > 0 ? v.toFixed(dec) : v;
+    scheduleRefresh();
+  });
+}
+
+bindSlider('c-height',  'v-height',  'height');
+bindSlider('c-azimuth', 'v-azimuth', 'azimuth');
+bindSlider('c-tilt',    'v-tilt',    'tilt', 1);
+bindSlider('c-hbw',     'v-hbw',     'hbw');
+bindSlider('c-vbw',     'v-vbw',     'vbw');
+bindSlider('c-range',   'v-range',   'maxRange');
+bindSlider('c-tx',      'v-tx',      'txPower_dBm');
+
+document.getElementById('c-freq').addEventListener('change', e => {
+  antenna.freq_GHz = parseFloat(e.target.value);
+  scheduleRefresh();
+});
+
+drawCompass();
+</script>
+</body>
+</html>
